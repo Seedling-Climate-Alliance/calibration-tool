@@ -69,6 +69,14 @@ class CapitalStack:
         self.lifetime_years = lifetime_years
         self.discount_rate = discount_rate
 
+    def max_alpha_with_senior(self) -> float:
+        """Largest catalytic fraction at which a senior tranche still exists.
+
+        senior_notional = total * (1 - alpha - mezzanine_fraction), so the senior
+        tranche is positive only for alpha < 1 - mezzanine_fraction.
+        """
+        return 1.0 - self.mezzanine_fraction
+
     def _build_tranches(self, alpha: float) -> tuple[_Tranche, _Tranche, _Tranche]:
         """Build tranche notionals given catalytic fraction alpha.
 

@@ -248,20 +248,27 @@ def test_c3_grid_fallback_pinned(sample):
     assert alpha == pytest.approx(0.1600, abs=ALPHA_TOL)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Known issue: when the hurdle cannot be met, the search reaches alpha ~0.90 where "
-    "the senior tranche shrinks to ~$0 or disappears; _h() then returns 1.0 ('feasible') "
-    "and calibrate() returns ~0.90 instead of raising. Fix tracked separately; remove "
-    "this marker in the fix PR."))
 def test_c4_infeasible_raises(sample):
     """C4: a 500% hurdle cannot be met at any alpha -> ValueError."""
     with pytest.raises(ValueError):
         _calibrator(sample, investor_hurdle_irr=5.0).calibrate()
 
 
+def test_c4b_hurdle_above_senior_coupon_raises(sample):
+    """C4b: senior IRR cannot exceed its 8% coupon, so a 9% hurdle -> ValueError."""
+    with pytest.raises(ValueError, match="infeasible"):
+        _calibrator(sample, investor_hurdle_irr=0.09).calibrate()
+
+
+def test_c4c_no_senior_tranche_is_infeasible(sample):
+    """C4c: above 1 - mezzanine_fraction there is no senior tranche; h must be < 0."""
+    cal = _calibrator(sample)
+    assert cal._h(0.95) < 0
+
+
 def test_c5_higher_hurdle_never_lowers_alpha(sample):
     """C5 (PROPERTY): alpha* is non-decreasing in the hurdle IRR."""
-    # 0.05-0.08 only: at 0.09 the hurdle is unreachable and C4's known issue applies.
+    # 0.05-0.08 only: above the 8% senior coupon the hurdle is unreachable (see C4b).
     alphas = [_calibrator(sample, investor_hurdle_irr=h).calibrate()
               for h in (0.05, 0.06, 0.07, 0.08)]
     assert all(b >= a - 1e-6 for a, b in zip(alphas, alphas[1:]))

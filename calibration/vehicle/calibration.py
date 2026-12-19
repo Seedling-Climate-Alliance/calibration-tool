@@ -81,18 +81,29 @@ class CatalyticCalibrator:
         results = self.capital_stack.waterfall(self.vehicle_cashflows, alpha)
 
         if "senior" not in results:
-            # Degenerate: no senior tranche (alpha ≈ 1.0)
-            return 1.0
+            # No senior tranche means no commercial capital to satisfy: the
+            # vehicle is not investable, so this alpha is infeasible.
+            return -1.0
 
         senior = results["senior"]
         g1 = float(np.nanmedian(senior.irr_distribution)) - cfg.investor_hurdle_irr
         g2 = cfg.max_loss_probability - senior.loss_probability
         return min(g1, g2)
 
+    def _alpha_hi(self) -> float:
+        """Upper bound of the search: alpha_hi, capped where the senior tranche ends.
+
+        Above 1 - mezzanine_fraction the senior notional is zero. Searching there
+        would let the solver "meet" an unreachable hurdle by removing the senior
+        tranche entirely, so the cap stops one xtol short of that point.
+        """
+        cfg = self.config
+        return min(cfg.alpha_hi, self.capital_stack.max_alpha_with_senior() - cfg.brentq_xtol)
+
     def _check_monotonicity(self) -> bool:
         """Evaluate h at N evenly-spaced alpha points and verify non-decreasing."""
         cfg = self.config
-        alphas = np.linspace(cfg.alpha_lo, cfg.alpha_hi, cfg.monotonicity_n_check)
+        alphas = np.linspace(cfg.alpha_lo, self._alpha_hi(), cfg.monotonicity_n_check)
         values = np.array([self._h(a) for a in alphas])
 
         # Check that values are non-decreasing within epsilon tolerance
@@ -121,7 +132,8 @@ class CatalyticCalibrator:
         cfg = self.config
 
         # Phase 1: coarse grid
-        coarse_alphas = np.linspace(cfg.alpha_lo, cfg.alpha_hi, cfg.grid_n_coarse)
+        alpha_hi = self._alpha_hi()
+        coarse_alphas = np.linspace(cfg.alpha_lo, alpha_hi, cfg.grid_n_coarse)
         coarse_values = np.array([self._h(a) for a in coarse_alphas])
         feasible_mask = coarse_values >= 0
 
@@ -134,7 +146,7 @@ class CatalyticCalibrator:
         alpha_coarse = float(coarse_alphas[np.where(feasible_mask)[0][0]])
 
         # Phase 2: fine grid around alpha_coarse
-        step = (cfg.alpha_hi - cfg.alpha_lo) / cfg.grid_n_coarse
+        step = (alpha_hi - cfg.alpha_lo) / cfg.grid_n_coarse
         fine_lo = max(cfg.alpha_lo, alpha_coarse - 2 * step)
         fine_alphas = np.linspace(fine_lo, alpha_coarse, cfg.grid_n_fine)
         fine_values = np.array([self._h(a) for a in fine_alphas])
@@ -150,21 +162,32 @@ class CatalyticCalibrator:
 
         Returns:
             alpha*: minimum catalytic fraction in [alpha_lo, alpha_hi] satisfying
-                    both the IRR and loss probability constraints.
+                    both the IRR and loss probability constraints. The upper
+                    bound is capped so that a senior tranche always exists.
 
         Raises:
-            ValueError: if no feasible solution exists.
+            ValueError: if no feasible solution exists, including when the hurdle
+                can only be "met" by shrinking the senior tranche to zero.
         """
         cfg = self.config
+        alpha_hi = self._alpha_hi()
+
+        if alpha_hi < cfg.alpha_lo:
+            raise ValueError(
+                f"No senior tranche exists for alpha >= {cfg.alpha_lo}: the mezzanine "
+                "fraction leaves no room for commercial senior capital."
+            )
 
         # Quick feasibility check at boundaries
         h_lo = self._h(cfg.alpha_lo)
-        h_hi = self._h(cfg.alpha_hi)
+        h_hi = self._h(alpha_hi)
 
         if h_hi < 0:
             raise ValueError(
-                f"Constraints infeasible even at alpha={cfg.alpha_hi}. "
-                "Consider relaxing hurdle IRR or max_loss_probability."
+                f"Constraints infeasible even at alpha={alpha_hi:.4f} "
+                "(the highest catalytic share that still leaves a senior tranche). "
+                "Consider relaxing hurdle IRR or max_loss_probability; note the "
+                "senior median IRR cannot exceed the senior coupon."
             )
 
         if h_lo >= 0:
@@ -179,7 +202,7 @@ class CatalyticCalibrator:
                 alpha_star = brentq(
                     self._h,
                     cfg.alpha_lo,
-                    cfg.alpha_hi,
+                    alpha_hi,
                     xtol=cfg.brentq_xtol,
                     rtol=cfg.brentq_xtol,
                 )
