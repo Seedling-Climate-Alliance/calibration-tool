@@ -1051,3 +1051,9 @@ For production / final results, use 5000–10000:
 ```bash
 python run_e2e.py --json examples/portfolio.json --sims 10000
 ```
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). Copyright 2026 Seedling Climate Alliance; see [NOTICE](NOTICE).
